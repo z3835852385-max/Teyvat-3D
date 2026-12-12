@@ -39,13 +39,13 @@
 </head>
 <body>
   <div id="scene"></div>
-  <div id="loading">正在载入地球纹理…</div>
+  <div id="loading">正在载入纹理…</div>
   <div id="error"></div>
   <div class="hud">
     <header>
       <div class="heading">
         <div class="eyebrow">EARTH / 3D GLOBE</div>
-        <h1>地球 · Earth</h1>
+        <h1>提瓦特 · 3D</h1>
         <div class="hint">拖动旋转视角 · 双指缩放</div>
       </div>
       <div class="status" id="status">● 自动旋转中</div>
@@ -140,8 +140,6 @@
         errorBox.innerHTML = '无法载入 <b>twt.png</b><br>请确认它与 index.html 放在同一个文件夹中。';
       }
     );
-
-    // 轻量星空背景
     const starGeometry = new THREE.BufferGeometry();
     const starCount = 900;
     const positions = new Float32Array(starCount * 3);
