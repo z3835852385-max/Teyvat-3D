@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#050914" />
+  <title>3D 地球</title>
+  <style>
+    :root { color-scheme: dark; --panel: rgba(12, 20, 38, .72); --line: rgba(160,190,255,.18); }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #050914; color: #edf4ff; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    #scene { position: fixed; inset: 0; touch-action: none; }
+    .hud { position: fixed; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: max(18px, env(safe-area-inset-top)) 16px max(18px, env(safe-area-inset-bottom)); }
+    header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .heading { text-shadow: 0 2px 16px #000; }
+    .eyebrow { font-size: 10px; letter-spacing: .22em; color: #8ca9d5; margin-bottom: 5px; }
+    h1 { font-size: clamp(22px, 6vw, 30px); margin: 0; font-weight: 650; letter-spacing: .04em; }
+    .hint { margin-top: 7px; color: #9eafca; font-size: 11px; }
+    .status { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 8px 11px; font-size: 11px; color: #b8d1ff; backdrop-filter: blur(12px); white-space: nowrap; }
+    .bottom { pointer-events: auto; width: min(100%, 440px); align-self: center; }
+    .control-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 14px 15px 13px; backdrop-filter: blur(18px); box-shadow: 0 12px 40px rgba(0,0,0,.28); }
+    .control-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+    .control-label { font-size: 12px; color: #b7c8e5; }
+    .toggle { border: 0; border-radius: 999px; padding: 9px 14px; color: #07101f; background: #a9caff; font-weight: 700; font-size: 12px; min-width: 94px; }
+    .toggle.off { background: #34435d; color: #d7e4fa; }
+    .speed-row { display: flex; align-items: center; gap: 12px; }
+    input[type="range"] { flex: 1; min-width: 0; accent-color: #91bdff; }
+    output { font-variant-numeric: tabular-nums; color: #d7e7ff; font-size: 12px; min-width: 42px; text-align: right; }
+    .footer { display: flex; justify-content: space-between; color: #7186a7; font-size: 10px; margin-top: 11px; }
+    #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #a9caff; font-size: 13px; letter-spacing: .08em; pointer-events: none; transition: opacity .4s; }
+    #loading.hidden { opacity: 0; }
+    #error { display: none; position: fixed; left: 16px; right: 16px; top: 45%; text-align: center; color: #ffd0d0; font-size: 13px; line-height: 1.6; }
+    @media (min-width: 700px) {
+      .hud { padding: 28px 32px; }
+      .bottom { margin-bottom: 10px; }
+      .control-panel { padding: 16px 20px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="scene"></div>
+  <div id="loading">正在载入地球纹理…</div>
+  <div id="error"></div>
+  <div class="hud">
+    <header>
+      <div class="heading">
+        <div class="eyebrow">EARTH / 3D GLOBE</div>
+        <h1>地球 · Earth</h1>
+        <div class="hint">拖动旋转视角 · 双指缩放</div>
+      </div>
+      <div class="status" id="status">● 自动旋转中</div>
+    </header>
+    <div class="bottom">
+      <section class="control-panel">
+        <div class="control-top">
+          <span class="control-label">自动旋转</span>
+          <button class="toggle" id="toggle" type="button">暂停旋转</button>
+        </div>
+        <div class="speed-row">
+          <span class="control-label">旋转速度</span>
+          <input id="speed" type="range" min="0" max="3" step="0.1" value="0.8" aria-label="旋转速度" />
+          <output id="speedValue">0.8×</output>
+        </div>
+        <div class="footer">
+          <span>可用单指拖动 / 双指缩放</span>
+          <span>纹理：twt.png</span>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const mount = document.getElementById('scene');
+    const loading = document.getElementById('loading');
+    const errorBox = document.getElementById('error');
+    const toggle = document.getElementById('toggle');
+    const speed = document.getElementById('speed');
+    const speedValue = document.getElementById('speedValue');
+    const status = document.getElementById('status');
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050914);
+    const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(0, 0, 4.3);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    mount.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0x9bbcff, 1.05));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.25);
+    sun.position.set(-3, 2, 4);
+    scene.add(sun);
+    const rim = new THREE.DirectionalLight(0x3b83ff, 1.15);
+    rim.position.set(3, -1, -3);
+    scene.add(rim);
+
+    const globeGroup = new THREE.Group();
+    scene.add(globeGroup);
+
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      './twt.png',
+      (texture) => {
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        const geometry = new THREE.SphereGeometry(1, 96, 96);
+        const material = new THREE.MeshPhongMaterial({
+          map: texture,
+          shininess: 10,
+          specular: new THREE.Color(0x263b5c)
+        });
+        const earth = new THREE.Mesh(geometry, material);
+        globeGroup.add(earth);
+
+        const atmosphere = new THREE.Mesh(
+          new THREE.SphereGeometry(1.012, 96, 96),
+          new THREE.MeshBasicMaterial({ color: 0x4a9dff, transparent: true, opacity: 0.075, side: THREE.BackSide })
+        );
+        globeGroup.add(atmosphere);
+        loading.classList.add('hidden');
+      },
+      undefined,
+      () => {
+        loading.classList.add('hidden');
+        errorBox.style.display = 'block';
+        errorBox.innerHTML = '无法载入 <b>twt.png</b><br>请确认它与 index.html 放在同一个文件夹中。';
+      }
+    );
+
+    // 轻量星空背景
+    const starGeometry = new THREE.BufferGeometry();
+    const starCount = 900;
+    const positions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const r = 9 + Math.random() * 24;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      positions[i * 3 + 1] = r * Math.cos(phi);
+      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    starGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const stars = new THREE.Points(starGeometry, new THREE.PointsMaterial({ color: 0x9bb8e8, size: 0.035, transparent: true, opacity: 0.7 }));
+    scene.add(stars);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.055;
+    controls.enablePan = false;
+    controls.enableZoom = true;
+    controls.minDistance = 2.2;
+    controls.maxDistance = 8;
+    controls.rotateSpeed = 0.65;
+    controls.zoomSpeed = 0.8;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 0.8;
+
+    let rotating = true;
+    toggle.addEventListener('click', () => {
+      rotating = !rotating;
+      controls.autoRotate = rotating;
+      toggle.textContent = rotating ? '暂停旋转' : '开始旋转';
+      toggle.classList.toggle('off', !rotating);
+      status.textContent = rotating ? '● 自动旋转中' : 'Ⅱ 已暂停';
+    });
+    speed.addEventListener('input', () => {
+      controls.autoRotateSpeed = Number(speed.value);
+      speedValue.value = `${Number(speed.value).toFixed(1)}×`;
+    });
+
+    function resize() {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    }
+    addEventListener('resize', resize);
+
+    renderer.setAnimationLoop(() => {
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
